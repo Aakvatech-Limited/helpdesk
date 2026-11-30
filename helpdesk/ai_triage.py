@@ -17,7 +17,6 @@ ASKED = "Clarification Pending"
 RUNNING = "Triage Running"
 CHECKING = "Checking"
 FAILED = "Failed"
-COMPLETE = "Aakvatech-Limited/helpdesk"  # reserved namespace, not used as an agent
 CALLBACK = "helpdesk.ai_triage.on_flow_complete"
 ELIGIBLE_STATUS = {"Open", "Replied", "Paused"}
 
@@ -38,7 +37,13 @@ def setup():
 
 
 def _enabled():
-    return cint(frappe.conf.get("avhd_ai_routing_enabled", 0)) == 1
+    # Fail closed when the former independent Sonnet trigger is still running.
+    if not cint(frappe.conf.get("avhd_ai_routing_enabled", 0)):
+        return False
+    if frappe.db.exists("Flow Trigger", "AVHelpdesk - New Ticket Sonnet Triage"):
+        if cint(frappe.db.get_value("Flow Trigger", "AVHelpdesk - New Ticket Sonnet Triage", "enabled")):
+            return False
+    return True
 
 
 def _eligible_customer_ticket(ticket):
@@ -168,7 +173,8 @@ def on_flow_complete(run):
         _update(name, custom_avhd_ai_state=FAILED)
         frappe.log_error(title="AVHD Flow completion failed", reference_doctype="HD Ticket",
                          reference_name=name)
-        raise
+        # Flow on_complete callbacks are consumed once; preserve Failed for investigation.
+        return
 
 
 def _send_one_clarification(name, message):
@@ -185,6 +191,7 @@ def _send_one_clarification(name, message):
     if not sender:
         raise ValueError("Outgoing email account has no sender address")
     from frappe.core.doctype.communication.email import _make
+    frappe.db.savepoint("avhd_ai_mail_guard")
     before = (ticket.first_responded_on, ticket.first_response_time,
               ticket.last_agent_response, ticket.status)
     _make(doctype="HD Ticket", name=name, content="<p>" + escape(message).replace("\n", "<br>") + "</p>",
@@ -196,6 +203,7 @@ def _send_one_clarification(name, message):
     after = (ticket.first_responded_on, ticket.first_response_time,
              ticket.last_agent_response, ticket.status)
     if before != after:
+        frappe.db.rollback(save_point="avhd_ai_mail_guard")
         raise ValueError("SLA guard: automatic message unexpectedly changed ticket timestamps/status")
 
 
