@@ -20,15 +20,6 @@
           size="md"
           :hide-name="true"
         />
-        <!-- Aakvatech manual triage: only after one missing-info clarification. -->
-        <Button
-          v-if="manualTriageStatus.data?.eligible"
-          :label="__('Analyze with AI')"
-          icon-left="brain-circuit"
-          :loading="manualTriageStarting"
-          :disabled="manualTriageStarting"
-          @click="requestManualTriage"
-        />
         <!-- Custom Actions -->
         <div v-if="normalActions.length" class="flex gap-2">
           <Button v-for="action in normalActions" v-bind="action">
@@ -149,30 +140,6 @@ const ticketStatusStore = useTicketStatusStore();
 const ticket = inject(TicketSymbol)!;
 const customizations = inject(CustomizationSymbol)!;
 const showSubjectDialog = ref(false);
-const manualTriageStarting = ref(false);
-const manualTriageStatus = createResource({
-  url: "helpdesk.ai_triage.manual_triage_status",
-  makeParams: () => ({ name: ticket.value?.doc?.name }),
-  auto: true,
-});
-
-async function requestManualTriage() {
-  if (manualTriageStarting.value || !manualTriageStatus.data?.eligible) return;
-  manualTriageStarting.value = true;
-  try {
-    await call("helpdesk.ai_triage.request_manual_triage", {
-      name: ticket.value.doc.name,
-    });
-    toast.success(__("AI triage started"));
-    await manualTriageStatus.reload();
-  } catch (error: any) {
-    toast.error(error?.message || __("Unable to start AI triage"));
-    await manualTriageStatus.reload();
-  } finally {
-    manualTriageStarting.value = false;
-  }
-}
-
 
 const { notifyTicketUpdate } = useNotifyTicketUpdate(ticket.value?.name);
 const statusDropdown = computed(() => {
@@ -366,7 +333,6 @@ watchEffect(async () => {
     );
 
     actions.value = [...(customizations.value?.data?._customActions || [])];
-    if (ticket.value?.doc?.name) manualTriageStatus.reload();
   }
 });
 
